@@ -1,0 +1,172 @@
+To get the best results from Cursor AI, break the build into small, verifiable milestones rather than asking it to generate the entire application in a single prompt. Giving Cursor a clear tech stack, database schema, and step-by-step prompts prevents architectural drift and makes debugging much easier.
+
+A recommended stack for a printing shop portal on a subdomain (such as print.Jaiyu.com or shop.Jaiyu.com) is Next.js (App Router) + TypeScript + Tailwind CSS for the frontend and API routes, Supabase for PostgreSQL database, file storage (for customer print files/PDFs), and order status updates, and Vercel for hosting and subdomain routing.
+
+
+
+=======================================================
+Step 0: Prepare Your Subdomain & Accounts Before Coding
+=======================================================
+Choose your subdomain: Decide on a clear subdomain such as print.Jaiyu.com or order.Jaiyu.com so your main Jaiyu.com domain remains untouched.
+
+Set up your backend & hosting accounts:
+
+Create a Supabase project to store services/products, orders, and uploaded artwork files.
+
+Create a Vercel project connected to your Git repository.
+
+Configure DNS for the subdomain: In your domain registrar / DNS provider for Jaiyu.com, add a CNAME record pointing your chosen subdomain (e.g., print) to your hosting target (such as cname.vercel-dns.com), and attach the subdomain under your hosting project's domain settings.
+
+
+================================================
+Step 1: Give Cursor a Project Brief & Rules File
+================================================
+
+Create a .cursorrules (or project instructions file in Cursor) at the root of your repository so Cursor follows consistent conventions across every prompt:
+
+Markdown
+# Jaiyu Printing Shop Portal Rules
+- Stack: Next.js (App Router), TypeScript, Tailwind CSS, Supabase (Postgres + Storage).
+- Target Subdomain: print.Jaiyu.com (configurable via environment variables).
+- Always validate form inputs and API payloads cleanly and handle loading/error states in the UI.
+- Keep components modular: separate UI components, database queries/mutations, and TypeScript types.
+- Use Row Level Security (RLS) or server-side API routes safely; never expose secret keys on the client.
+
+
+==============================================
+Step 2: Run These Sequential Prompts in Cursor
+==============================================
+
+Work through the steps in order. After each prompt, run the app locally, test the feature, and commit your changes before moving to the next step.
+
+
+
+Prompt 1 *: Initialize the Project & Layout
+Set up a new Next.js (App Router) project with TypeScript and Tailwind CSS for the Jaiyu Printing Shop (print.Jaiyu.com). 
+Create a clean, responsive layout with a top navigation bar (Services & Products, Place an Order, Track Order, Admin), a hero section explaining our printing capabilities and turnaround times, and a footer. 
+Include placeholder environment variable examples in .env.example for Supabase.
+
+
+
+Prompt 2 *: Design the Database Schema & Storage
+Create the SQL schema and TypeScript types for a printing shop in Supabase:
+
+products: id, name, slug, category (e.g., business cards, flyers, banners, apparel, booklets), description, base_price, turnaround_days, options_json (paper stock, sizes, finishes, quantities), image_url, is_active.
+
+orders: id, order_code (human-readable tracking ID like JY-2026-0001), customer_name, customer_email, customer_phone, product_id, selected_options_json, quantity, total_price, artwork_url, notes, status (received, file_check, in_production, quality_check, ready_or_shipped, completed), created_at, updated_at.
+
+order_status_history: id, order_id, status, note, changed_at.
+Also include Supabase Storage bucket setup instructions for customer print artwork uploads (PDF, PNG, JPG, AI/EPS).
+
+
+
+Prompt 3 *: Build the Services & Products Catalog
+Build the /products (and service overview) pages that fetch active printing services and products from Supabase. 
+Support filtering by category and searching by keyword. 
+Each product card/detail page should clearly display available print specifications (paper weight/stock, dimensions, lamination/finish, turnaround time, and pricing tiers) and a 'Customize & Order This' button that pre-selects the product on the order form.
+
+
+
+Prompt 4 *: Build the Order Intake & Artwork Upload Flow
+Build the /order page where customers can submit a print order:
+
+Select a product/service and configure options (size, paper stock, finish, quantity) with live estimated pricing and turnaround calculation.
+
+Enter customer contact details and special printing instructions.
+
+Upload print-ready artwork files to Supabase Storage (with file type and size validation and progress feedback).
+
+Submit via a server route/action that creates the orders record, generates a unique order_code, logs the initial entry in order_status_history, and displays an order confirmation screen with the tracking code.
+
+
+
+Prompt 5: Build the Order Status Tracker
+Build the /track page (and support direct lookup via /track?code=JY-...) where customers can enter their order_code and email address to view real-time order status. Display a clear visual progress stepper across the order stages (received -> file_check -> in_production -> quality_check -> ready_or_shipped -> completed), order specifications, uploaded file reference, and a timeline of status updates from order_status_history.
+
+
+
+Prompt 6: Add a Protected Staff/Admin Status Update View
+Create an /admin view protected by authentication so shop staff can view incoming orders, filter by status, inspect customer print notes and artwork links, and update an order's status (which automatically appends a timestamped record to order_status_history).
+
+
+Step 3: Test & Deploy to Your Subdomain
+Test end-to-end locally: Verify creating a product, submitting an order with a sample file upload, looking up the generated tracking code on /track, and updating its status in /admin.
+
+Deploy to Vercel: Push your code to GitHub/GitLab, import into Vercel, add your environment variables, and assign your subdomain (e.g., print.Jaiyu.com).
+
+Verify SSL & redirects: Confirm HTTPS is active on the subdomain and that direct links like [https://print.Jaiyu.com/track](https://print.Jaiyu.com/track) work on page refresh.
+
+
+*************************************************************
+
+Adding customer registration (with mandatory business name, phone number, and email address) and automated order confirmation emails (with newprintorder4jaiyu@gmail.com in BCC) fits directly into the print.Jaiyu.com Next.js + Supabase architecture.
+
+=====================================
+1. Architecture & Email Service Setup
+=====================================
+Database & Auth (Supabase):
+
+Use Supabase Auth (email + password) paired with a public customer_profiles table linked via user_id (uuid referencing auth.users.id) to store business_name, phone_number, email, and contact_name.
+
+Link each row in orders to customer_id (customer_profiles.id) while also snapshotting business_name, customer_email, and customer_phone onto the order record so historical invoices/tickets remain intact if a customer updates their profile later.
+
+Transactional Email Provider (Resend recommended):
+
+Resend integrates cleanly with Next.js server routes/actions, supports native to and bcc arrays, and lets you send from a verified custom domain address such as orders@jaiyu.com or noreply@print.jaiyu.com.
+
+Add RESEND_API_KEY and ORDER_BCC_EMAIL=newprintorder4jaiyu@gmail.com to .env.local and your Vercel environment variables.
+
+
+=======================================
+2. Sequential Prompts to Give Cursor AI
+=======================================
+Run these prompts in order inside Cursor so each piece is built, migrated, and tested cleanly.
+
+
+Prompt A: Update Database Schema for Customer Profiles
+
+Update the Supabase SQL schema and TypeScript types for print.Jaiyu.com:
+
+Create a customer_profiles table with id (uuid primary key referencing auth.users(id) on delete cascade), business_name (text NOT NULL), phone_number (text NOT NULL), email (text NOT NULL), contact_name (text), created_at, and updated_at.
+
+Enable Row Level Security (RLS) on customer_profiles so authenticated users can read and update only their own profile, and allow inserts during sign-up.
+
+Update the orders table to include customer_id (uuid referencing customer_profiles(id)) and business_name (text NOT NULL) alongside customer_email and customer_phone.
+
+
+
+Prompt B: Build the Registration & Login Pages (/register and /login)
+"Build /register and /login pages using Supabase Auth and Tailwind CSS:
+
+On /register, require business_name, phone_number, email, and password (plus optional contact_name). Validate that business name, phone number, and email are non-empty and properly formatted before submission.
+
+On sign-up, create the Supabase Auth user and insert the corresponding record into customer_profiles.
+
+Support a ?redirect=/order query parameter so customers who start on the order page are returned directly to /order after registering or signing in.
+
+Also add an Account / Profile bar in the navigation header showing the logged-in business name and a Sign Out button."
+
+Prompt C: Gate & Pre-Fill the Product Order Section (/order)
+"Update the /order page so customers must be signed in with a completed customer_profiles record before placing an order:
+
+If a visitor is not logged in, prompt them with clear 'Sign In' and 'Register Business Account' buttons redirecting back to /order.
+
+Once signed in, automatically pre-fill business_name, phone_number, and email from customer_profiles (allowing edits for that specific order if needed, while keeping all three fields mandatory)."
+
+Prompt D: Send Confirmation Email with BCC on Order Creation
+"Install the resend SDK and update the server-side order submission handler (/api/orders or Server Action):
+
+After successfully inserting the new order into orders and logging the initial received status in order_status_history, send a transactional confirmation email via Resend.
+
+Set to to the customer's email address and bcc to process.env.ORDER_BCC_EMAIL (newprintorder4jaiyu@gmail.com).
+
+Include the order_code (e.g., JY-2026-0001), business_name, phone_number, product name, selected print specifications, quantity, total price, uploaded artwork filename, and a direct link to [https://print.jaiyu.com/track?code=](https://print.jaiyu.com/track?code=)<order_code>.
+
+Wrap the email call in a try/catch block so an email delivery hiccup logs an error without rolling back or failing a valid database order, and surface a warning flag in the API response if email sending failed."
+
+3. Configuration Checklist Before Testing Live
+Supabase Auth Email Settings: In your Supabase dashboard under Authentication → Providers → Email, decide whether you want Confirm email turned off during initial rollout (so new business customers can register and immediately place an order) or turned on with a custom redirect URL pointing to [https://print.jaiyu.com/order](https://print.jaiyu.com/order).
+
+Sender Domain Verification in Resend: Verify jaiyu.com (or print.jaiyu.com) in Resend by adding its SPF/DKIM DNS records so confirmation emails land in customer inboxes rather than spam, and verify that newprintorder4jaiyu@gmail.com receives the BCC copy on your first test order.
+
+
