@@ -13,7 +13,7 @@ export const customerNav = [
 
 export const adminNav = { href: "/admin", label: "Admin" } as const;
 
-export const siteNav = [...customerNav, adminNav] as const;
+export const siteNav = [...customerNav, { href: "/account", label: "Account" }] as const;
 
 export const turnaround = [
   {

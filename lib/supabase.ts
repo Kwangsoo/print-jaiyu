@@ -50,6 +50,16 @@ function createSupabaseClient(key: string | undefined): SupabaseClient | null {
   });
 }
 
+export function supabasePublishableConfig() {
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!isConfigured(url, key) || !url || !key) {
+    return null;
+  }
+
+  return { url: projectUrl(url), key };
+}
+
 /** Publishable-key client. Reads products that row-level security already exposes. */
 export function createCatalogClient() {
   return createSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);

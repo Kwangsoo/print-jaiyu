@@ -6,8 +6,12 @@ import {
   type SelectedProductOptions,
 } from "@/lib/database";
 import { ARTWORK_MAX_FILES, artworkObjectName, validateArtworkMetadata } from "@/lib/artwork";
-import { quoteOrder } from "@/lib/product-display";
+import { formatMoney, quoteOrder } from "@/lib/product-display";
 import { getActiveProducts } from "@/lib/products";
+import { freshSession } from "@/lib/session";
+import { chargedTotal, type ShopConfig } from "@/lib/shop-config";
+import { notifyOrderReceived } from "@/lib/shop-mail";
+import { getShopSettings } from "@/lib/shop-settings";
 import { createShopClient } from "@/lib/supabase";
 
 export type OrderFileInput = {
@@ -36,7 +40,8 @@ export type SignedArtworkUpload = {
 
 export type PrepareOrderResult =
   | { status: "error"; message: string }
-  | { status: "ready"; orderId: string; uploads: SignedArtworkUpload[] };
+  | { status: "ready"; orderId: string; uploads: SignedArtworkUpload[] }
+  | { status: "complete"; orderCode: string; total: string };
 
 export type FinishOrderResult =
   | { status: "error"; message: string }
@@ -65,7 +70,14 @@ export async function prepareOrder(request: OrderRequest): Promise<PrepareOrderR
   if (name.length < 1 || name.length > 120) {
     return { status: "error", message: "Enter the name for this order." };
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const session = await freshSession();
+  const settings = await getShopSettings();
+  if (!settings.checkout.allowGuestCheckout && !session) {
+    return { status: "error", message: "Sign in to place an order." };
+  }
+  const accountEmail = session?.email;
+  const orderEmail = accountEmail ?? email;
+  if (!accountEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { status: "error", message: "Enter a valid email address." };
   }
   if (!/^[0-9+().\-\s]{7,40}$/.test(phone)) {
@@ -85,7 +97,7 @@ export async function prepareOrder(request: OrderRequest): Promise<PrepareOrderR
     return { status: "error", message: "Choose a size, paper stock, and finish from this product." };
   }
 
-  const fileError = validateFiles(request.files);
+  const fileError = validateFiles(request.files, settings);
   if (fileError) {
     return { status: "error", message: fileError };
   }
@@ -96,6 +108,13 @@ export async function prepareOrder(request: OrderRequest): Promise<PrepareOrderR
     finishId: finishId || undefined,
     quantity,
   });
+  const total = chargedTotal(quote.total, settings.checkout);
+  if (settings.checkout.minOrderAmount > 0 && total + 0.001 < settings.checkout.minOrderAmount) {
+    return {
+      status: "error",
+      message: `The minimum order is ${formatMoney(settings.checkout.minOrderAmount)}.`,
+    };
+  }
   const selected: SelectedProductOptions = {
     ...(paperStockId ? { paper_stock_id: paperStockId } : {}),
     ...(sizeId ? { size_id: sizeId } : {}),
@@ -110,24 +129,42 @@ export async function prepareOrder(request: OrderRequest): Promise<PrepareOrderR
     };
   }
 
-  const { data: order, error: insertError } = await supabase
+  const basePayload = {
+    customer_name: name,
+    customer_email: orderEmail,
+    customer_phone: phone,
+    product_id: product.id,
+    selected_options_json: selected,
+    quantity: quote.quantity,
+    total_price: total,
+    notes: notes || null,
+  };
+  const insertPayload = session ? { ...basePayload, customer_user_id: session.id } : basePayload;
+
+  let { data: order, error: insertError } = await supabase
     .from("orders")
-    .insert({
-      customer_name: name,
-      customer_email: email,
-      customer_phone: phone,
-      product_id: product.id,
-      selected_options_json: selected,
-      quantity: quote.quantity,
-      total_price: quote.total,
-      notes: notes || null,
-    })
-    .select("id")
+    .insert(insertPayload)
+    .select("id, order_code, total_price")
     .single();
+
+  if (insertError && session && /customer_user_id/i.test(insertError.message)) {
+    const retry = await supabase.from("orders").insert(basePayload).select("id, order_code, total_price").single();
+    order = retry.data;
+    insertError = retry.error;
+  }
 
   if (insertError || !order?.id) {
     console.error(insertError);
     return { status: "error", message: "The order could not be saved. Nothing was charged." };
+  }
+
+  if (request.files.length === 0) {
+    if (!order.order_code) {
+      await supabase.from("orders").delete().eq("id", order.id);
+      return { status: "error", message: "The order could not be saved. Nothing was charged." };
+    }
+    await notifyOrderReceived(order.id);
+    return { status: "complete", orderCode: order.order_code, total: String(order.total_price) };
   }
 
   const uploads: SignedArtworkUpload[] = [];
@@ -198,6 +235,8 @@ export async function finishOrder(
     return { status: "error", message: "The order could not be finished." };
   }
 
+  await notifyOrderReceived(orderId);
+
   return {
     status: "success",
     orderCode: data.order_code,
@@ -241,16 +280,20 @@ export async function abandonIncompleteOrder(orderId: string) {
   await supabase.from("orders").delete().eq("id", orderId).is("artwork_url", null);
 }
 
-function validateFiles(files: OrderFileInput[]) {
-  if (!Array.isArray(files) || files.length === 0) {
+function validateFiles(files: OrderFileInput[], settings: ShopConfig) {
+  if (!Array.isArray(files) || (files.length === 0 && settings.uploads.requireArtworkAtCheckout)) {
     return "Add at least one print-ready file.";
   }
   if (files.length > ARTWORK_MAX_FILES) {
     return `Upload up to ${ARTWORK_MAX_FILES} files.`;
   }
 
+  const limits = {
+    extensions: settings.uploads.allowedExtensions,
+    maxBytes: settings.uploads.maxFileSizeMb * 1024 * 1024,
+  };
   for (const file of files) {
-    const message = validateArtworkMetadata(file);
+    const message = validateArtworkMetadata(file, limits);
     if (message) {
       return `${file.name || "A file"}: ${message}`;
     }

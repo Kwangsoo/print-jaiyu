@@ -4,9 +4,11 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CatalogFallback, CatalogNotice } from "@/components/catalog-notice";
 import { ProductSpecs } from "@/components/product-specs";
+import { toggleSavedAction } from "@/app/account/actions";
 import { productCategoryLabels, type Product } from "@/lib/database";
 import { catalogHref, formatMoney, orderHref, safeImageUrl } from "@/lib/product-display";
 import { getProductBySlug } from "@/lib/products";
+import { readSession } from "@/lib/session";
 
 type ProductPageProps = {
   params: Promise<{ slug: string }>;
@@ -77,12 +79,22 @@ async function ProductDetail({ params }: ProductPageProps) {
         </div>
       ) : null}
 
-      {result.status === "ok" ? <ProductSheet product={result.product} /> : null}
+      {result.status === "ok" ? (
+        <ProductSheet product={result.product} saved={await savedProduct(result.product.id)} signedIn={await signedIn()} />
+      ) : null}
     </div>
   );
 }
 
-function ProductSheet({ product }: { product: Product }) {
+function ProductSheet({
+  product,
+  saved,
+  signedIn: hasSession,
+}: {
+  product: Product;
+  saved: boolean;
+  signedIn: boolean;
+}) {
   const image = safeImageUrl(product.image_url);
 
   return (
@@ -115,7 +127,7 @@ function ProductSheet({ product }: { product: Product }) {
         <div className="mt-8 border border-line bg-paper-raised p-5 sm:p-6">
           <ProductSpecs product={product} variant="full" />
         </div>
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           <Link
             href={orderHref(product.slug)}
             className="inline-flex h-12 items-center justify-center rounded-full bg-ink px-6 text-sm font-medium text-paper hover:bg-press"
@@ -128,8 +140,46 @@ function ProductSheet({ product }: { product: Product }) {
           >
             More {productCategoryLabels[product.category].toLowerCase()}
           </Link>
+          {hasSession ? (
+            <form action={toggleSavedAction}>
+              <input type="hidden" name="productId" value={product.id} />
+              <input type="hidden" name="next" value={`/products/${product.slug}`} />
+              <button
+                type="submit"
+                className="inline-flex h-12 items-center justify-center rounded-full border border-ink/15 px-6 text-sm font-medium text-ink hover:border-ink/40"
+              >
+                {saved ? "Remove from saved items" : "Save for later"}
+              </button>
+            </form>
+          ) : (
+            <Link
+              href={`/login?next=${encodeURIComponent(`/products/${product.slug}`)}`}
+              className="inline-flex h-12 items-center justify-center rounded-full border border-ink/15 px-6 text-sm font-medium text-ink hover:border-ink/40"
+            >
+              Sign in to save
+            </Link>
+          )}
         </div>
       </div>
     </article>
   );
+}
+
+async function signedIn() {
+  try {
+    const state = await readSession();
+    return typeof state === "object";
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+async function savedProduct(productId: string) {
+  try {
+    const state = await readSession();
+    return typeof state === "object" && state.savedProductIds.includes(productId);
+  } catch {
+    return false;
+  }
 }

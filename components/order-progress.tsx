@@ -1,6 +1,14 @@
 import { orderStatusLabels, orderStatusSequence, type OrderStatus } from "@/lib/database";
 
 export function OrderProgress({ status }: { status: OrderStatus }) {
+  if (status === "cancelled") {
+    return (
+      <p className="border border-ink/15 bg-paper-raised p-4 text-sm text-ink">
+        This order was cancelled before production.
+      </p>
+    );
+  }
+
   const current = orderStatusSequence.indexOf(status);
 
   return (

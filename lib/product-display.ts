@@ -5,6 +5,7 @@ import {
   type ProductOptionChoice,
   type ProductQuantityOption,
 } from "@/lib/database";
+import { quoteSpec } from "@/lib/print-spec";
 
 export function isProductCategory(value: string): value is ProductCategory {
   return value in productCategoryLabels;
@@ -68,7 +69,12 @@ function nextBusinessDay(date: Date) {
  * Business-day ready date. After noon or on a weekend, counting starts the
  * next business morning. A same-day job stays on that starting day.
  */
-export function estimateReadyDate(turnaroundDays: number, now = new Date()) {
+export function estimateReadyDate(turnaroundDays: number, now = new Date(), timeZone?: string) {
+  const zoned = timeZone ? zonedReadyDate(turnaroundDays, now, timeZone) : null;
+  if (zoned) {
+    return zoned;
+  }
+
   let date = new Date(now);
   date.setHours(12, 0, 0, 0);
   if (isWeekend(date) || now.getHours() >= 12) {
@@ -84,12 +90,69 @@ export function estimateReadyDate(turnaroundDays: number, now = new Date()) {
   return date;
 }
 
-export function formatReadyDate(date: Date) {
+export function formatReadyDate(date: Date, mode: "local" | "utc" = "local") {
   return new Intl.DateTimeFormat("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
+    ...(mode === "utc" ? { timeZone: "UTC" } : {}),
   }).format(date);
+}
+
+function zonedReadyDate(turnaroundDays: number, now: Date, timeZone: string) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(now);
+    const read = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((part) => part.type === type)?.value);
+    const year = read("year");
+    const month = read("month");
+    const day = read("day");
+    let hour = read("hour");
+    if (hour === 24) {
+      hour = 0;
+    }
+    if (![year, month, day, hour].every((value) => Number.isInteger(value))) {
+      return null;
+    }
+
+    let cursor = { year, month, day };
+    if (isCalendarWeekend(cursor) || hour >= 12) {
+      cursor = nextCalendarDay(cursor);
+      while (isCalendarWeekend(cursor)) {
+        cursor = nextCalendarDay(cursor);
+      }
+    }
+
+    let remaining = Math.max(0, Math.floor(turnaroundDays));
+    while (remaining > 0) {
+      cursor = nextCalendarDay(cursor);
+      while (isCalendarWeekend(cursor)) {
+        cursor = nextCalendarDay(cursor);
+      }
+      remaining -= 1;
+    }
+
+    return new Date(Date.UTC(cursor.year, cursor.month - 1, cursor.day, 12));
+  } catch {
+    return null;
+  }
+}
+
+function nextCalendarDay(cursor: { year: number; month: number; day: number }) {
+  const next = new Date(Date.UTC(cursor.year, cursor.month - 1, cursor.day + 1));
+  return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
+}
+
+function isCalendarWeekend(cursor: { year: number; month: number; day: number }) {
+  const day = new Date(Date.UTC(cursor.year, cursor.month - 1, cursor.day)).getUTCDay();
+  return day === 0 || day === 6;
 }
 
 export function choiceLabels(choices: ProductOptionChoice[] | undefined) {
@@ -197,6 +260,29 @@ export function quoteOrder(
   const base = Number(product.base_price);
   const safeBase = Number.isFinite(base) ? base : 0;
   const tier = options.quantities?.find((item) => item.quantity === quantity) ?? null;
+  if (options.print) {
+    const color = options.print.colors.find((item) => item.enabled);
+    const turnaround = options.print.turnarounds.find((item) => item.enabled);
+    const quoted = quoteSpec(options.print, {
+      colorId: color?.id ?? "",
+      sizeId: input.sizeId ?? "",
+      paperId: input.paperStockId ?? "",
+      finishingIds: input.finishId ? [input.finishId] : [],
+      turnaroundId: turnaround?.id ?? "",
+      proofId: "",
+      quantity,
+    });
+    if (quoted.ok) {
+      const run = tier ? tier.price : safeBase * quantity;
+      return {
+        quantity,
+        base: safeBase,
+        addOns: Math.round((quoted.quote.total - run) * 100) / 100,
+        tier,
+        total: quoted.quote.total,
+      };
+    }
+  }
   const rawTotal = (tier ? tier.price : safeBase * quantity) + addOns;
   const total = Math.round(rawTotal * 100) / 100;
 

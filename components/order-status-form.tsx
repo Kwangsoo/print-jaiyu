@@ -25,6 +25,7 @@ export function OrderStatusForm({ orderId, status }: { orderId: string; status: 
             {orderStatusLabels[stage]}
           </option>
         ))}
+        <option value="cancelled">{orderStatusLabels.cancelled}</option>
       </select>
       <label htmlFor="note" className="text-sm font-medium text-ink">
         Note for this change

@@ -19,23 +19,47 @@ export function artworkExtension(name: string) {
   return base.slice(dot + 1).toLowerCase();
 }
 
-export function validateArtworkMetadata(file: { name: string; size: number; type: string }) {
+const mimeByExtension: Record<string, readonly string[]> = {
+  pdf: ["application/pdf"],
+  png: ["image/png"],
+  jpg: ["image/jpeg"],
+  jpeg: ["image/jpeg"],
+  ai: ["application/postscript", "application/illustrator", "application/vnd.adobe.illustrator"],
+  eps: ["application/postscript", "application/eps", "image/x-eps"],
+  tif: ["image/tiff"],
+  tiff: ["image/tiff"],
+  psd: ["image/vnd.adobe.photoshop", "application/x-photoshop", "image/psd"],
+};
+
+export type ArtworkLimits = {
+  extensions: readonly string[];
+  maxBytes: number;
+};
+
+export function validateArtworkMetadata(
+  file: { name: string; size: number; type: string },
+  limits?: ArtworkLimits,
+) {
+  const allowed = limits ? new Set(limits.extensions.map((item) => item.toLowerCase())) : extensions;
+  const maxBytes = limits?.maxBytes ?? ARTWORK_MAX_BYTES;
   const extension = artworkExtension(file.name);
-  if (!extensions.has(extension)) {
-    return "Use a PDF, PNG, JPG, AI, or EPS file.";
+  const labels = [...allowed].map((item) => item.toUpperCase()).join(", ");
+  if (!allowed.has(extension)) {
+    return `Use a ${labels} file.`;
   }
 
   const type = file.type.toLowerCase();
-  if (type && type !== "application/octet-stream" && !mimeTypes.has(type)) {
-    return "That file type is not a print-ready PDF, PNG, JPG, AI, or EPS.";
+  const accepted = new Set([...(mimeByExtension[extension] ?? mimeTypes)]);
+  if (type && type !== "application/octet-stream" && !accepted.has(type)) {
+    return `That file type is not a print-ready ${labels} file.`;
   }
 
   if (!Number.isFinite(file.size) || file.size <= 0) {
     return "The file is empty.";
   }
 
-  if (file.size > ARTWORK_MAX_BYTES) {
-    return "Each file must be 50 MB or smaller.";
+  if (file.size > maxBytes) {
+    return `Each file must be ${Math.max(1, Math.round(maxBytes / (1024 * 1024)))} MB or smaller.`;
   }
 
   return null;

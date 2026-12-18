@@ -6,6 +6,7 @@ import {
   formatTurnaround,
   pricingSummary,
 } from "@/lib/product-display";
+import { colorBadges, quantitySpan } from "@/lib/print-spec";
 
 export function ProductSpecs({
   product,
@@ -19,6 +20,7 @@ export function ProductSpecs({
   if (variant === "compact") {
     return (
       <dl className="grid gap-3 text-sm">
+        {options.print ? <Spec term="Color" value={colorBadges(options.print).join(", ")} /> : null}
         <Spec term="Paper stock" value={choiceLabels(options.paper_stocks)} />
         <Spec term="Dimensions" value={choiceLabels(options.sizes)} />
         <Spec term="Lamination / finish" value={choiceLabels(options.finishes)} />
@@ -31,6 +33,8 @@ export function ProductSpecs({
   return (
     <div className="grid gap-6">
       <dl className="grid gap-4 text-sm">
+        {options.print ? <Spec term="Color" value={colorBadges(options.print).join(", ")} /> : null}
+        {options.print ? <Spec term="Quantities" value={quantitySpan(options.print)} /> : null}
         <ChoiceSpec term="Paper stock" choices={options.paper_stocks} />
         <ChoiceSpec term="Dimensions" choices={options.sizes} />
         <ChoiceSpec term="Lamination / finish" choices={options.finishes} />

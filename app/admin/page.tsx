@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { signOut } from "@/app/admin/actions";
+import { signOut } from "@/app/login/actions";
+import { AdminNav } from "@/components/admin-nav";
 import { CatalogNotice } from "@/components/catalog-notice";
 import { OrderProgress } from "@/components/order-progress";
 import { OrderStatusForm } from "@/components/order-status-form";
-import { StaffSignIn } from "@/components/staff-sign-in";
 import { getAdminOrder, listAdminOrders } from "@/lib/admin-orders";
 import { isOrderStatus, orderStatusLabels, orderStatusSequence, type OrderStatus } from "@/lib/database";
+import { requireAdmin } from "@/lib/guard";
 import { formatMoney } from "@/lib/product-display";
-import { getStaffSession, staffEmails } from "@/lib/staff";
 import { formatTrackTime } from "@/components/track-result";
 
 export const metadata: Metadata = {
@@ -26,6 +26,7 @@ export default function AdminPage({
     <div className="mx-auto max-w-6xl px-5 py-14 sm:px-6 lg:py-16">
       <p className="text-sm font-medium tracking-[0.14em] text-accent uppercase">Admin</p>
       <h1 className="mt-3 font-display text-4xl tracking-tight text-ink sm:text-5xl">Shop desk</h1>
+      <AdminNav current="orders" />
       <Suspense fallback={<p className="mt-8 text-sm text-muted">Checking the staff session…</p>}>
         <AdminDesk searchParams={searchParams} />
       </Suspense>
@@ -38,22 +39,7 @@ async function AdminDesk({
 }: {
   searchParams: Promise<{ status?: string | string[]; order?: string | string[] }>;
 }) {
-  const staff = await getStaffSession();
-  if (!staff) {
-    return (
-      <>
-        <p className="mt-5 max-w-2xl text-lg leading-8 text-muted">
-          Sign in with the shop account. Orders stay hidden until that sign-in succeeds.
-        </p>
-        {staffEmails().length === 0 ? (
-          <p className="mt-4 max-w-2xl text-sm text-ink">
-            Add the staff addresses to STAFF_EMAILS, and create those users in Supabase Authentication.
-          </p>
-        ) : null}
-        <StaffSignIn />
-      </>
-    );
-  }
+  const staff = await requireAdmin();
 
   const params = await searchParams;
   const status = statusParam(firstParam(params.status));
@@ -90,6 +76,9 @@ async function AdminDesk({
             {orderStatusLabels[stage]}
           </FilterLink>
         ))}
+        <FilterLink href={deskHref("cancelled", orderId)} active={status === "cancelled"}>
+          {orderStatusLabels.cancelled}
+        </FilterLink>
       </div>
       <div className="mt-6 grid items-start gap-8 lg:grid-cols-[0.9fr_1.1fr]">
         <ul className="divide-y divide-line border-y border-line">

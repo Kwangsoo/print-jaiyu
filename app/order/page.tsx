@@ -3,7 +3,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { CatalogFallback, CatalogNotice } from "@/components/catalog-notice";
 import { OrderForm } from "@/components/order-form";
+import { readSession } from "@/lib/session";
 import { getActiveProducts } from "@/lib/products";
+import { getShopSettings } from "@/lib/shop-settings";
 
 export const metadata: Metadata = {
   title: "Place an Order",
@@ -14,7 +16,13 @@ export const metadata: Metadata = {
 export default function OrderPage({
   searchParams,
 }: {
-  searchParams: Promise<{ product?: string | string[] }>;
+  searchParams: Promise<{
+    product?: string | string[];
+    size?: string | string[];
+    paper?: string | string[];
+    finish?: string | string[];
+    quantity?: string | string[];
+  }>;
 }) {
   return (
     <div className="mx-auto max-w-6xl px-5 py-14 sm:px-6 lg:py-16">
@@ -38,10 +46,17 @@ export default function OrderPage({
 async function OrderCatalog({
   searchParams,
 }: {
-  searchParams: Promise<{ product?: string | string[] }>;
+  searchParams: Promise<{
+    product?: string | string[];
+    size?: string | string[];
+    paper?: string | string[];
+    finish?: string | string[];
+    quantity?: string | string[];
+  }>;
 }) {
   const params = await searchParams;
-  const slug = Array.isArray(params.product) ? params.product[0] : params.product;
+  const slug = first(params.product);
+  const quantity = Number.parseInt(first(params.quantity), 10);
   const result = await getActiveProducts();
 
   if (result.status === "unconfigured") {
@@ -80,9 +95,48 @@ async function OrderCatalog({
     );
   }
 
+  let contact: { name: string; email: string; phone: string } | undefined;
+  let signedIn = false;
+  try {
+    const session = await readSession();
+    if (typeof session === "object") {
+      signedIn = true;
+      contact = { name: session.name, email: session.email, phone: session.phone };
+    }
+  } catch (error) {
+    console.error(error);
+  }
+
+  const settings = await getShopSettings();
+  const pickup =
+    settings.checkout.localPickupEnabled && settings.checkout.pickupInstructions
+      ? settings.checkout.pickupInstructions
+      : "";
+
   return (
     <div className="mt-10">
-      <OrderForm products={result.products} initialSlug={slug} />
+      {pickup ? <p className="mb-6 max-w-2xl text-sm leading-6 text-muted">{pickup}</p> : null}
+      <OrderForm
+        products={result.products}
+        initialSlug={slug}
+        initialSelection={{
+          sizeId: first(params.size),
+          paperStockId: first(params.paper),
+          finishId: first(params.finish),
+          quantity: Number.isInteger(quantity) ? quantity : undefined,
+        }}
+        contact={contact}
+        rules={{
+          timeZone: settings.general.timezone,
+          signedIn,
+          checkout: settings.checkout,
+          uploads: settings.uploads,
+        }}
+      />
     </div>
   );
+}
+
+function first(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? "";
 }

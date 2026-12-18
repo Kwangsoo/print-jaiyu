@@ -26,18 +26,23 @@ create type public.order_status as enum (
   'in_production',
   'quality_check',
   'ready_or_shipped',
-  'completed'
+  'completed',
+  'cancelled'
 );
 
 -- ---------------------------------------------------------------------------
 -- products
 -- options_json shape:
 -- {
+--   "sku": "BC-STD",
 --   "paper_stocks": [{ "id": "14pt-silk", "label": "14pt silk", "price_delta": 0 }],
 --   "sizes":        [{ "id": "us-standard", "label": "3.5 × 2 in", "price_delta": 0 }],
 --   "finishes":     [{ "id": "matte", "label": "Matte", "price_delta": 0 }],
---   "quantities":   [{ "quantity": 100, "price": 45.00 }]
+--   "quantities":   [{ "quantity": 100, "price": 45.00 }],
+--   "print":        { "colors": [], "sizes": [], "papers": [], "finishing": [], "quantityTiers": [], "turnarounds": [] }
 -- }
+-- `print` is the offset specification from /admin/products. The four lists are the
+-- storefront projection of that specification. No extra columns are required.
 -- ---------------------------------------------------------------------------
 
 create table public.products (
@@ -78,6 +83,7 @@ create table public.orders (
   order_code text not null,
   customer_name text not null,
   customer_email text not null,
+  customer_user_id uuid,
   customer_phone text,
   product_id uuid not null references public.products (id) on delete restrict,
   selected_options_json jsonb not null default '{}'::jsonb,
@@ -98,6 +104,7 @@ create table public.orders (
 
 create index orders_status_created_idx on public.orders (status, created_at desc);
 create index orders_customer_email_idx on public.orders (customer_email);
+create index orders_customer_user_id_idx on public.orders (customer_user_id);
 create index orders_product_id_idx on public.orders (product_id);
 
 create table public.order_status_history (
@@ -199,6 +206,22 @@ grant select, insert, update, delete on public.products to service_role;
 grant select, insert, update, delete on public.orders to service_role;
 grant select, insert, update, delete on public.order_status_history to service_role;
 grant usage, select on sequence public.order_code_seq to service_role;
+
+-- Shop settings are one JSON document. The server reads and writes it with
+-- the secret key. Run supabase/settings.sql on a database created before
+-- this table existed.
+create table if not exists public.shop_settings (
+  id text primary key,
+  config jsonb not null,
+  updated_at timestamptz not null default now(),
+  updated_by text not null default '',
+  constraint shop_settings_id_default check (id = 'default'),
+  constraint shop_settings_config_object check (jsonb_typeof(config) = 'object')
+);
+
+alter table public.shop_settings enable row level security;
+
+grant select, insert, update, delete on public.shop_settings to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Storage: private bucket for customer print artwork

@@ -3,11 +3,9 @@ import {
   productCategoryLabels,
   type Product,
   type ProductCategory,
-  type ProductOptionChoice,
-  type ProductOptions,
-  type ProductQuantityOption,
 } from "@/lib/database";
 import { isProductCategory } from "@/lib/product-display";
+import { readProductOptions } from "@/lib/product-options";
 import { createCatalogClient } from "@/lib/supabase";
 
 export type CatalogResult =
@@ -89,73 +87,10 @@ function normalizeProduct(row: unknown): Product | null {
     description: typeof record.description === "string" ? record.description : "",
     base_price: asMoney(record.base_price),
     turnaround_days: asWholeNumber(record.turnaround_days),
-    options_json: normalizeOptions(record.options_json),
+    options_json: readProductOptions(record.options_json),
     image_url: typeof record.image_url === "string" ? record.image_url : null,
     is_active: record.is_active !== false,
   };
-}
-
-function normalizeOptions(value: unknown): ProductOptions {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return {};
-  }
-
-  const record = value as Record<string, unknown>;
-  return {
-    paper_stocks: asChoices(record.paper_stocks),
-    sizes: asChoices(record.sizes),
-    finishes: asChoices(record.finishes),
-    quantities: asQuantities(record.quantities),
-  };
-}
-
-function asChoices(value: unknown): ProductOptionChoice[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-
-  const choices = value.flatMap((item) => {
-    if (!item || typeof item !== "object") {
-      return [];
-    }
-
-    const record = item as Record<string, unknown>;
-    if (typeof record.id !== "string" || typeof record.label !== "string") {
-      return [];
-    }
-
-    return [
-      {
-        id: record.id,
-        label: record.label,
-        price_delta: asDecimal(record.price_delta),
-      },
-    ];
-  });
-
-  return choices.length ? choices : undefined;
-}
-
-function asQuantities(value: unknown): ProductQuantityOption[] | undefined {
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-
-  const tiers = value.flatMap((item) => {
-    if (!item || typeof item !== "object") {
-      return [];
-    }
-
-    const record = item as Record<string, unknown>;
-    const quantity = asWholeNumber(record.quantity);
-    if (quantity < 1) {
-      return [];
-    }
-
-    return [{ quantity, price: asDecimal(record.price) }];
-  });
-
-  return tiers.length ? tiers : undefined;
 }
 
 function asMoney(value: unknown) {
@@ -168,11 +103,6 @@ function asMoney(value: unknown) {
   }
 
   return "0.00";
-}
-
-function asDecimal(value: unknown) {
-  const amount = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(amount) ? amount : 0;
 }
 
 function asWholeNumber(value: unknown) {

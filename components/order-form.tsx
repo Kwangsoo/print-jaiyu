@@ -16,6 +16,7 @@ import {
   formatTurnaround,
   quoteOrder,
 } from "@/lib/product-display";
+import { chargedTotal, type ShopConfig } from "@/lib/shop-config";
 import { uploadArtworkFile } from "@/lib/upload-artwork";
 import { ProductSpecs } from "@/components/product-specs";
 import { OrderConfirmation } from "@/components/order-confirmation";
@@ -28,16 +29,32 @@ import {
 export function OrderForm({
   products,
   initialSlug,
+  initialSelection,
+  contact,
+  rules,
 }: {
   products: Product[];
   initialSlug?: string;
+  initialSelection?: {
+    paperStockId?: string;
+    sizeId?: string;
+    finishId?: string;
+    quantity?: number;
+  };
+  contact?: { name: string; email: string; phone: string };
+  rules: {
+    timeZone: string;
+    signedIn: boolean;
+    checkout: ShopConfig["checkout"];
+    uploads: ShopConfig["uploads"];
+  };
 }) {
   const preset = products.find((product) => product.slug === initialSlug);
   const [productId, setProductId] = useState(preset?.id ?? "");
-  const [paperStockId, setPaperStockId] = useState("");
-  const [sizeId, setSizeId] = useState("");
-  const [finishId, setFinishId] = useState("");
-  const [quantity, setQuantity] = useState(defaultQuantity(preset));
+  const [paperStockId, setPaperStockId] = useState(matchingChoice(preset?.options_json.paper_stocks, initialSelection?.paperStockId));
+  const [sizeId, setSizeId] = useState(matchingChoice(preset?.options_json.sizes, initialSelection?.sizeId));
+  const [finishId, setFinishId] = useState(matchingChoice(preset?.options_json.finishes, initialSelection?.finishId));
+  const [quantity, setQuantity] = useState(startingQuantity(preset, initialSelection?.quantity));
   const [files, setFiles] = useState<File[]>([]);
   const [fileMessage, setFileMessage] = useState("");
   const [error, setError] = useState("");
@@ -46,6 +63,7 @@ export function OrderForm({
     orderCode: string;
     total: string;
     details: string[];
+    notes: string[];
     files: string[];
     turnaround: string;
     readyDate: string;
@@ -58,11 +76,17 @@ export function OrderForm({
   const quote = product
     ? quoteOrder(product, { paperStockId, sizeId, finishId, quantity })
     : null;
+  const charged = quote ? chargedTotal(quote.total, rules.checkout) : 0;
+  const artworkLimits = {
+    extensions: rules.uploads.allowedExtensions,
+    maxBytes: rules.uploads.maxFileSizeMb * 1024 * 1024,
+  };
   const readyDate =
     product && quotedAt > 0
-      ? estimateReadyDate(product.turnaround_days, new Date(quotedAt))
+      ? estimateReadyDate(product.turnaround_days, new Date(quotedAt), rules.timeZone)
       : null;
   const busy = progress !== null;
+  const guestBlocked = !rules.checkout.allowGuestCheckout && !rules.signedIn;
 
   function chooseProduct(nextId: string) {
     const next = products.find((item) => item.id === nextId);
@@ -78,7 +102,7 @@ export function OrderForm({
     setFiles(next);
     setError("");
     const issues = next.flatMap((file) => {
-      const message = validateArtworkMetadata(file);
+      const message = validateArtworkMetadata(file, artworkLimits);
       return message ? [`${file.name}: ${message}`] : [];
     });
     if (next.length > ARTWORK_MAX_FILES) {
@@ -94,11 +118,17 @@ export function OrderForm({
     }
 
     const issues = files.flatMap((file) => {
-      const message = validateArtworkMetadata(file);
+      const message = validateArtworkMetadata(file, artworkLimits);
       return message ? [`${file.name}: ${message}`] : [];
     });
-    if (files.length === 0) {
+    if (files.length === 0 && rules.uploads.requireArtworkAtCheckout) {
       issues.unshift("Add at least one print-ready file.");
+    }
+    if (guestBlocked) {
+      issues.unshift("Sign in to place an order.");
+    }
+    if (quote && rules.checkout.minOrderAmount > 0 && charged + 0.001 < rules.checkout.minOrderAmount) {
+      issues.push(`The minimum order is ${formatMoney(rules.checkout.minOrderAmount)}.`);
     }
     if (files.length > ARTWORK_MAX_FILES) {
       issues.push(`Upload up to ${ARTWORK_MAX_FILES} files.`);
@@ -140,6 +170,29 @@ export function OrderForm({
       return;
     }
 
+    const details = [
+      choiceLabel(product.options_json.sizes, sizeId),
+      choiceLabel(product.options_json.paper_stocks, paperStockId),
+      choiceLabel(product.options_json.finishes, finishId),
+    ].filter((item): item is string => Boolean(item));
+    const notes = orderNotes(rules.checkout);
+
+    if (prepared.status === "complete") {
+      setConfirmation({
+        orderCode: prepared.orderCode,
+        total: prepared.total,
+        details,
+        notes,
+        files: [],
+        turnaround: formatTurnaround(product.turnaround_days),
+        readyDate: formatReadyDate(estimateReadyDate(product.turnaround_days, new Date(), rules.timeZone), "utc"),
+        productName: product.name,
+        quantity: quote.quantity,
+      });
+      setProgress(null);
+      return;
+    }
+
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
     let uploadedBytes = 0;
 
@@ -167,19 +220,14 @@ export function OrderForm({
         throw new Error(finished.message);
       }
 
-      const details = [
-        choiceLabel(product.options_json.sizes, sizeId),
-        choiceLabel(product.options_json.paper_stocks, paperStockId),
-        choiceLabel(product.options_json.finishes, finishId),
-      ].filter((item): item is string => Boolean(item));
-
       setConfirmation({
         orderCode: finished.orderCode,
         total: finished.total,
         details,
+        notes,
         files: files.map((file) => file.name),
         turnaround: formatTurnaround(product.turnaround_days),
-        readyDate: formatReadyDate(estimateReadyDate(product.turnaround_days)),
+        readyDate: formatReadyDate(estimateReadyDate(product.turnaround_days, new Date(), rules.timeZone), "utc"),
         productName: product.name,
         quantity: quote.quantity,
       });
@@ -192,7 +240,7 @@ export function OrderForm({
   }
 
   if (confirmation) {
-    return <OrderConfirmation {...confirmation} />;
+    return <OrderConfirmation {...confirmation} account={Boolean(contact)} />;
   }
 
   return (
@@ -284,8 +332,20 @@ export function OrderForm({
 
         <fieldset className="grid gap-5" disabled={busy}>
           <legend className="font-display text-2xl tracking-tight text-ink">Contact</legend>
+          {contact ? (
+            <p className="text-sm leading-6 text-muted">
+              Signed in as {contact.email}. This job is saved on that account.
+            </p>
+          ) : null}
           <Field label="Name" htmlFor="customer_name">
-            <input id="customer_name" name="customer_name" required autoComplete="name" className={fieldClass} />
+            <input
+              id="customer_name"
+              name="customer_name"
+              required
+              autoComplete="name"
+              defaultValue={contact?.name ?? ""}
+              className={fieldClass}
+            />
           </Field>
           <Field label="Email" htmlFor="customer_email">
             <input
@@ -294,6 +354,8 @@ export function OrderForm({
               type="email"
               required
               autoComplete="email"
+              defaultValue={contact?.email ?? ""}
+              readOnly={Boolean(contact)}
               className={fieldClass}
             />
           </Field>
@@ -304,6 +366,7 @@ export function OrderForm({
               type="tel"
               required
               autoComplete="tel"
+              defaultValue={contact?.phone ?? ""}
               className={fieldClass}
             />
           </Field>
@@ -315,13 +378,18 @@ export function OrderForm({
         <fieldset className="grid gap-3" disabled={busy}>
           <legend className="font-display text-2xl tracking-tight text-ink">Artwork</legend>
           <p className="text-sm leading-6 text-muted">
-            PDF, PNG, JPG, AI, or EPS. Up to {ARTWORK_MAX_FILES} files, 50 MB each.
+            {rules.uploads.allowedExtensions.map((item) => item.toUpperCase()).join(", ")}. Up to{" "}
+            {ARTWORK_MAX_FILES} files, {rules.uploads.maxFileSizeMb} MB each.
+            {rules.uploads.requireArtworkAtCheckout ? "" : " A file can be sent later."}
           </p>
+          {prepressNote(rules.uploads) ? (
+            <p className="text-sm leading-6 text-muted">{prepressNote(rules.uploads)}</p>
+          ) : null}
           <input
             id="artwork"
             type="file"
             multiple
-            accept=".pdf,.png,.jpg,.jpeg,.ai,.eps,application/pdf,image/png,image/jpeg"
+            accept={rules.uploads.allowedExtensions.map((item) => `.${item}`).join(",")}
             onChange={(event) => chooseFiles(event.target.files)}
             className="text-sm text-ink file:mr-3 file:rounded-full file:border-0 file:bg-ink file:px-4 file:py-2 file:text-sm file:text-paper"
           />
@@ -353,9 +421,18 @@ export function OrderForm({
           </p>
         ) : null}
 
+        {guestBlocked ? (
+          <p className="text-sm text-ink">
+            <a href="/login?next=/order" className="font-medium text-press">
+              Sign in
+            </a>{" "}
+            to place an order.
+          </p>
+        ) : null}
+
         <button
           type="submit"
-          disabled={busy || !product || Boolean(fileMessage)}
+          disabled={busy || !product || Boolean(fileMessage) || guestBlocked}
           className="inline-flex h-12 items-center justify-center rounded-full bg-ink px-6 text-sm font-medium text-paper hover:bg-press disabled:opacity-50"
         >
           {busy ? "Sending…" : "Submit order"}
@@ -382,9 +459,15 @@ export function OrderForm({
                 <dt className="text-muted">Specification add-ons</dt>
                 <dd>{formatMoney(quote.addOns)}</dd>
               </div>
+              {rules.checkout.taxMode === "exclusive" && rules.checkout.defaultTaxRate > 0 ? (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted">Tax {rules.checkout.defaultTaxRate}%</dt>
+                  <dd>{formatMoney(charged - quote.total)}</dd>
+                </div>
+              ) : null}
               <div className="flex justify-between gap-4 text-base text-ink">
                 <dt className="font-medium">Estimated total</dt>
-                <dd className="font-medium">{formatMoney(quote.total)}</dd>
+                <dd className="font-medium">{formatMoney(charged)}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium tracking-[0.14em] text-muted uppercase">
@@ -392,7 +475,7 @@ export function OrderForm({
                 </dt>
                 <dd className="mt-1 text-ink">
                   {formatTurnaround(product.turnaround_days)}
-                  {readyDate ? `. Ready ${formatReadyDate(readyDate)}.` : null}
+                  {readyDate ? `. Ready ${formatReadyDate(readyDate, "utc")}.` : null}
                 </dd>
                 <dd className="mt-1 text-xs leading-5 text-muted">
                   Business days only. After noon, or on a weekend, counting starts the next
@@ -454,6 +537,42 @@ function ChoiceField({
       </select>
     </Field>
   );
+}
+
+function orderNotes(checkout: ShopConfig["checkout"]) {
+  return [
+    checkout.cancellationWindowHours > 0
+      ? `Ask the shop within ${checkout.cancellationWindowHours} hours if this order needs to be cancelled.`
+      : "",
+    checkout.taxId ? `Tax ID ${checkout.taxId}` : "",
+  ].filter((item) => item.length > 0);
+}
+
+function prepressNote(uploads: ShopConfig["uploads"]) {
+  const parts = [
+    uploads.bleedInches > 0 ? `${uploads.bleedInches} in bleed` : "",
+    uploads.minimumDpi > 0 ? `${uploads.minimumDpi} DPI or higher` : "",
+    uploads.proofRequired ? "a proof before production" : "",
+  ].filter((item) => item.length > 0);
+  return parts.length ? `Send files with ${parts.join(", ")}.` : "";
+}
+
+function matchingChoice(choices: ProductOptionChoice[] | undefined, id: string | undefined) {
+  if (!id || !choices?.some((choice) => choice.id === id)) {
+    return "";
+  }
+  return id;
+}
+
+function startingQuantity(product: Product | undefined, quantity: number | undefined) {
+  if (!product || !quantity || !Number.isInteger(quantity) || quantity < 1) {
+    return defaultQuantity(product);
+  }
+  const tiers = product.options_json.quantities;
+  if (!tiers?.length || tiers.some((tier) => tier.quantity === quantity)) {
+    return quantity;
+  }
+  return defaultQuantity(product);
 }
 
 function choiceLabel(choices: ProductOptionChoice[] | undefined, id: string) {

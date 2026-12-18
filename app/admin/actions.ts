@@ -1,43 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { isOrderStatus } from "@/lib/database";
-import { clearStaffSession, getStaffSession, isStaffEmail, setStaffSession, staffEmails } from "@/lib/staff";
-import { createAuthClient, createShopClient } from "@/lib/supabase";
-
-export async function signIn(_state: string, formData: FormData) {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
-  if (!email || !password) {
-    return "Enter the staff email and password.";
-  }
-  if (!staffEmails().length) {
-    return "Add staff emails to STAFF_EMAILS before anyone can sign in.";
-  }
-
-  const supabase = createAuthClient();
-  if (!supabase) {
-    return "Sign-in is not connected.";
-  }
-
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  const signedInEmail = data.user?.email;
-  if (error || !data.session || !signedInEmail) {
-    return "The email or password is not valid.";
-  }
-  if (!isStaffEmail(signedInEmail)) {
-    return "This account is not on the shop staff list.";
-  }
-
-  await setStaffSession(data.session.access_token, data.session.expires_in);
-  redirect("/admin");
-}
-
-export async function signOut() {
-  await clearStaffSession();
-  redirect("/admin");
-}
+import { freshSession } from "@/lib/session";
+import { notifyOrderStatus } from "@/lib/shop-mail";
+import { createShopClient } from "@/lib/supabase";
 
 export type StatusUpdateState = {
   message: string;
@@ -47,8 +14,8 @@ export async function updateOrderStatus(
   _state: StatusUpdateState,
   formData: FormData,
 ): Promise<StatusUpdateState> {
-  const staff = await getStaffSession();
-  if (!staff) {
+  const staff = await freshSession();
+  if (!staff || staff.role !== "admin") {
     return { message: "Sign in again to update this order." };
   }
 
@@ -69,7 +36,7 @@ export async function updateOrderStatus(
 
   const { data: existing, error: readError } = await supabase
     .from("orders")
-    .select("status")
+    .select("status, customer_email, order_code")
     .eq("id", orderId)
     .maybeSingle();
 
@@ -118,5 +85,17 @@ export async function updateOrderStatus(
   }
 
   revalidatePath("/admin");
+  const mailed = await notifyOrderStatus({
+    orderCode: existing.order_code,
+    customerEmail: existing.customer_email,
+    status: nextStatus,
+    note,
+  });
+  if (mailed && !mailed.ok) {
+    return { message: `Status saved. The customer email was not sent. ${mailed.message}` };
+  }
+  if (mailed?.ok) {
+    return { message: "Status saved. The customer was emailed." };
+  }
   return { message: "Status saved. The history entry was added." };
 }

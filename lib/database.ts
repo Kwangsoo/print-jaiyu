@@ -11,7 +11,8 @@ export type OrderStatus =
   | "in_production"
   | "quality_check"
   | "ready_or_shipped"
-  | "completed";
+  | "completed"
+  | "cancelled";
 
 export const productCategoryLabels: Record<ProductCategory, string> = {
   business_cards: "Business cards",
@@ -28,6 +29,7 @@ export const orderStatusLabels: Record<OrderStatus, string> = {
   quality_check: "Quality check",
   ready_or_shipped: "Ready or shipped",
   completed: "Completed",
+  cancelled: "Cancelled",
 };
 
 export const orderStatusSequence: OrderStatus[] = [
@@ -61,12 +63,17 @@ export type ProductQuantityOption = {
 /**
  * Catalog options for one product.
  * An empty object is valid and means the product has no selectable options yet.
+ * `print` is the offset specification edited in /admin/products. The lists above
+ * stay in sync with it so the storefront can keep offering size, stock, and finish.
  */
 export type ProductOptions = {
+  sku?: string;
+  createdAt?: string;
   paper_stocks?: ProductOptionChoice[];
   sizes?: ProductOptionChoice[];
   finishes?: ProductOptionChoice[];
   quantities?: ProductQuantityOption[];
+  print?: import("@/lib/print-spec").ProductPrintSpec;
 };
 
 /** Choice ids saved on an order. Quantity lives in orders.quantity. */
@@ -111,6 +118,8 @@ export type Order = {
   order_code: string;
   customer_name: string;
   customer_email: string;
+  /** Set when a signed-in customer places the order. Null for guest checkout. */
+  customer_user_id: string | null;
   customer_phone: string | null;
   product_id: string;
   selected_options_json: SelectedProductOptions;
@@ -135,6 +144,7 @@ export type OrderInsert = {
   order_code?: string;
   customer_name: string;
   customer_email: string;
+  customer_user_id?: string | null;
   customer_phone?: string | null;
   product_id: string;
   selected_options_json?: SelectedProductOptions;
@@ -186,6 +196,21 @@ export type ArtworkMimeType = (typeof ARTWORK_MIME_TYPES)[number];
 
 export const ARTWORK_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "ai", "eps"] as const;
 
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+export type ShopSettingsRow = {
+  id: string;
+  config: Json;
+  updated_at: string;
+  updated_by: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -230,6 +255,21 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      shop_settings: {
+        Row: ShopSettingsRow;
+        Insert: {
+          id: string;
+          config: Json;
+          updated_at?: string;
+          updated_by?: string;
+        };
+        Update: {
+          config?: Json;
+          updated_at?: string;
+          updated_by?: string;
+        };
+        Relationships: [];
       };
     };
     Views: Record<string, never>;

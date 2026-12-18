@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { Fraunces, Geist } from "next/font/google";
 import { Suspense } from "react";
 import { SiteFooter } from "@/components/site-footer";
-import { SiteHeader } from "@/components/site-header";
+import { SiteFooterFrame } from "@/components/site-footer-frame";
+import { ShopGate } from "@/components/shop-gate";
+import { SiteHeaderFrame } from "@/components/site-header-frame";
+import { safeAssetUrl } from "@/lib/shop-config";
+import { getShopSettings } from "@/lib/shop-settings";
 import { shop } from "@/lib/site";
 import "./globals.css";
 
@@ -16,13 +20,24 @@ const fraunces = Fraunces({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: {
-    default: shop.name,
-    template: `%s · ${shop.name}`,
-  },
-  description: shop.description,
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getShopSettings();
+  const name = settings.general.storeName || shop.name;
+  const favicon = safeAssetUrl(settings.branding.faviconUrl);
+  const image = safeAssetUrl(settings.branding.ogImageUrl);
+  return {
+    title: {
+      default: settings.branding.defaultMetaTitle || name,
+      template: `%s · ${name}`,
+    },
+    description: settings.branding.defaultMetaDescription || shop.description,
+    robots: settings.branding.indexingEnabled
+      ? { index: true, follow: true }
+      : { index: false, follow: false },
+    ...(favicon ? { icons: { icon: favicon } } : {}),
+    ...(image ? { openGraph: { images: [image] } } : {}),
+  };
+}
 
 function HeaderFallback() {
   return (
@@ -52,12 +67,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <Suspense fallback={<HeaderFallback />}>
-          <SiteHeader />
+          <SiteHeaderFrame />
         </Suspense>
         <main id="main" className="flex-1">
-          {children}
+          <Suspense fallback={children}>
+            <ShopGate>{children}</ShopGate>
+          </Suspense>
         </main>
-        <SiteFooter />
+        <Suspense fallback={<SiteFooter />}>
+          <SiteFooterFrame />
+        </Suspense>
       </body>
     </html>
   );
